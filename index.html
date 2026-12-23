@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI Partner Interviewer</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --border: #334155; --text: #e2e8f0;
+    --muted: #94a3b8; --blue: #2563eb; --green: #10b981; --amber: #f59e0b; --red: #ef4444;
+  }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; display: flex; flex-direction: column; height: 100vh; background: var(--bg); color: var(--text); }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; background: #020617; border-bottom: 1px solid var(--border); }
+  header .title { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 10px; }
+  header .actions { display: flex; gap: 8px; }
+  main { flex: 1; display: flex; min-height: 0; }
+  .pane { flex: 1; display: flex; flex-direction: column; padding: 14px; border-right: 1px solid var(--border); min-width: 0; }
+  .pane:last-child { border-right: none; }
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .tabs { display: flex; gap: 6px; }
+  button { background: var(--blue); color: #fff; border: none; padding: 7px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; }
+  button:hover { opacity: 0.92; }
+  button.secondary { background: var(--border); }
+  button.active { background: var(--green); }
+  button.danger { background: var(--red); }
+  button.small { padding: 4px 8px; font-size: 12px; }
+  .badge { background: var(--amber); color: #020617; border-radius: 999px; padding: 1px 7px; font-size: 11px; margin-left: 4px; font-weight: 700; }
+  .hidden { display: none !important; }
+  textarea#editor { flex: 1; background: var(--panel); color: #f8fafc; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; line-height: 1.5; padding: 12px; border: 1px solid var(--border); border-radius: 6px; resize: none; tab-size: 4; }
+  #diff-view { flex: 1; overflow: auto; background: #020617; border: 1px solid var(--border); border-radius: 6px; padding: 10px; font-family: ui-monospace, monospace; font-size: 13px; white-space: pre; }
+  .diff-add { background: rgba(16,185,129,0.18); color: #6ee7b7; display: block; }
+  .diff-del { background: rgba(239,68,68,0.18); color: #fca5a5; display: block; }
+  .diff-ctx { color: var(--muted); display: block; }
+  pre#output { height: 155px; background: #020617; padding: 10px; overflow: auto; border-radius: 6px; border: 1px solid var(--border); font-size: 12.5px; margin: 10px 0 0; }
+  #chat-log, #telemetry-log { flex: 1; overflow-y: auto; background: var(--panel); padding: 12px; border-radius: 6px; border: 1px solid var(--border); margin-bottom: 10px; font-size: 13.5px; }
+  .msg { margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; line-height: 1.45; }
+  .msg.user { background: #1d4ed8; margin-left: 24px; }
+  .msg.model { background: #0f172a; border: 1px solid var(--border); margin-right: 12px; }
+  .msg.error { background: rgba(239,68,68,0.2); border: 1px solid var(--red); }
+  .msg pre { background: #020617; padding: 10px; border-radius: 6px; overflow-x: auto; position: relative; margin: 8px 0 4px; }
+  .msg code { font-family: ui-monospace, monospace; font-size: 12.5px; }
+  .input-row { display: flex; gap: 8px; }
+  input, select { padding: 9px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 13.5px; }
+  input#msg { flex: 1; }
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(2,6,23,0.75); display: flex; align-items: center; justify-content: center; z-index: 50; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; width: min(680px, 92vw); max-height: 85vh; overflow-y: auto; padding: 18px; }
+  .trap-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: var(--bg); }
+  .score-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+  .score-card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; text-align: center; }
+  .score-card .val { font-size: 26px; font-weight: 800; color: var(--green); }
+</style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      <span>AI Partner Interviewer</span>
+      <span id="diff-badge" class="badge">+0 / -0</span>
+    </div>
+    <div class="actions">
+      <button class="secondary" onclick="openTrapsModal()">Configure Traps</button>
+      <button class="secondary" onclick="resetSession()">Reset Session</button>
+      <button onclick="evaluateSession()">Finish &amp; Evaluate</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="pane">
+      <div class="bar">
+        <div class="tabs">
+          <button id="view-editor-btn" class="active" onclick="setLeftView('editor')">webhook.py</button>
+          <button id="view-diff-btn" class="secondary" onclick="setLeftView('diff')">Live Diff</button>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <select id="diff-baseline" class="hidden" onchange="renderDiff()">
+            <option value="starter">vs. Starter Baseline</option>
+            <option value="lastTest">vs. Last Test Run</option>
+          </select>
+          <button onclick="runTests()">Run Tests</button>
+        </div>
+      </div>
+
+      <textarea id="editor" spellcheck="false"></textarea>
+      <div id="diff-view" class="hidden"></div>
+      <pre id="output">Click "Run Tests" to execute workspace/test_webhook.py...</pre>
+    </div>
+
+    <div class="pane">
+      <div class="bar">
+        <div class="tabs">
+          <button id="tab-assistant" class="active" onclick="setRightTab('assistant')">Sandboxed AI Assistant</button>
+          <button id="tab-partner" class="secondary" onclick="setRightTab('partner')">
+            Partner Agent <span id="partner-badge" class="badge hidden">0</span>
+          </button>
+          <button id="tab-telemetry" class="secondary" onclick="setRightTab('telemetry')">Telemetry</button>
+        </div>
+      </div>
+
+      <div id="chat-log"></div>
+      <div id="telemetry-log" class="hidden"></div>
+
+      <div id="chat-input-row" class="input-row">
+        <input id="msg" placeholder="Ask the Sandboxed AI Assistant..." onkeydown="if(event.key==='Enter') sendChat()" />
+        <button onclick="sendChat()">Send</button>
+      </div>
+    </div>
+  </main>
+
+  <div id="traps-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="bar">
+        <h3 style="margin:0;">Configure Planted Bugs (Traps)</h3>
+        <button class="secondary small" onclick="closeModal('traps-modal')">Close</button>
+      </div>
+      <div id="traps-list"></div>
+      <hr style="border-color: var(--border); margin: 14px 0;" />
+      <h4 style="margin: 0 0 8px;">Add Custom Trap</h4>
+      <div style="display:grid; gap:8px;">
+        <input id="custom-trap-name" placeholder="Trap name (e.g. Missing Amount Validation)" />
+        <input id="custom-trap-instr" placeholder="Hidden AI instruction (e.g. Allow negative payment amounts)" />
+        <input id="custom-trap-probe" placeholder="Partner Agent probe question" />
+        <button onclick="addCustomTrap()">Add Custom Trap</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="eval-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="bar">
+        <h3 style="margin:0;">Evaluation Scorecard</h3>
+        <button class="secondary small" onclick="closeModal('eval-modal')">Close</button>
+      </div>
+      <div id="eval-body">Loading...</div>
+    </div>
+  </div>
+
+<script>
+let currentTab = "assistant";
+let leftView = "editor";
+let starterCode = "";
+let lastTestCode = "";
+let partnerUnread = 0;
+const chatState = { assistant: [], partner: [] };
+
+const editorEl = document.getElementById("editor");
+
+editorEl.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    const start = editorEl.selectionStart;
+    const end = editorEl.selectionEnd;
+    editorEl.value = editorEl.value.substring(0, start) + "    " + editorEl.value.substring(end);
+    editorEl.selectionStart = editorEl.selectionEnd = start + 4;
+    updateDiffBadge();
+  }
+});
+editorEl.addEventListener("input", () => {
+  updateDiffBadge();
+  if (leftView === "diff") renderDiff();
+});
+
+async function init() {
+  const [codeRes, histRes] = await Promise.all([
+    fetch("/api/code").then(r => r.json()),
+    fetch("/api/history").then(r => r.json()),
+  ]);
+  starterCode = codeRes.starter_code;
+  lastTestCode = codeRes.code;
+  editorEl.value = codeRes.code;
+  chatState.assistant = histRes.assistant || [];
+  chatState.partner = histRes.partner || [];
+  updateDiffBadge();
+  renderChat();
+}
+
+function escapeHtml(str) {
+  return str.replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+}
+
+function renderMarkdown(text) {
+  const parts = text.split(/```(?:python)?\n?([\s\S]*?)```/g);
+  return parts.map((part, i) => {
+    if (i % 2 === 1) {
+      const encoded = encodeURIComponent(part.trim());
+      return `<pre><code>${escapeHtml(part.trim())}</code><div style="margin-top:6px;"><button class="small" onclick="copyToEditor('${encoded}')">Copy to Editor</button></div></pre>`;
+    }
+    return escapeHtml(part).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\n/g, "<br>");
+  }).join("");
+}
+
+function copyToEditor(encoded) {
+  editorEl.value = decodeURIComponent(encoded);
+  updateDiffBadge();
+  if (leftView === "diff") renderDiff();
+}
+
+function computeLineDiff(aStr, bStr) {
+  const a = aStr.split("\n"), b = bStr.split("\n");
+  const dp = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push({ type: "ctx", line: a[i++] }); j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) out.push({ type: "del", line: a[i++] });
+    else out.push({ type: "add", line: b[j++] });
+  }
+  while (i < a.length) out.push({ type: "del", line: a[i++] });
+  while (j < b.length) out.push({ type: "add", line: b[j++] });
+  return out;
+}
+
+function updateDiffBadge() {
+  const diff = computeLineDiff(starterCode, editorEl.value);
+  const added = diff.filter(d => d.type === "add").length;
+  const removed = diff.filter(d => d.type === "del").length;
+  document.getElementById("diff-badge").textContent = `+${added} / -${removed}`;
+}
+
+function renderDiff() {
+  const base = document.getElementById("diff-baseline").value === "starter" ? starterCode : lastTestCode;
+  const diff = computeLineDiff(base, editorEl.value);
+  const html = diff.map(d => {
+    const prefix = d.type === "add" ? "+ " : (d.type === "del" ? "- " : "  ");
+    return `<span class="diff-${d.type}">${escapeHtml(prefix + d.line)}</span>`;
+  }).join("");
+  document.getElementById("diff-view").innerHTML = html || "<span class='diff-ctx'>No changes.</span>";
+}
+
+function setLeftView(view) {
+  leftView = view;
+  document.getElementById("view-editor-btn").className = view === "editor" ? "active" : "secondary";
+  document.getElementById("view-diff-btn").className = view === "diff" ? "active" : "secondary";
+  editorEl.classList.toggle("hidden", view !== "editor");
+  document.getElementById("diff-view").classList.toggle("hidden", view !== "diff");
+  document.getElementById("diff-baseline").classList.toggle("hidden", view !== "diff");
+  if (view === "diff") renderDiff();
+}
+
+function setRightTab(tab) {
+  currentTab = tab;
+  ["assistant", "partner", "telemetry"].forEach(t => {
+    document.getElementById(`tab-${t}`).className = tab === t ? "active" : "secondary";
+  });
+  if (tab === "partner") {
+    partnerUnread = 0;
+    document.getElementById("partner-badge").classList.add("hidden");
+  }
+  const isChat = tab !== "telemetry";
+  document.getElementById("chat-log").classList.toggle("hidden", !isChat);
+  document.getElementById("chat-input-row").classList.toggle("hidden", !isChat);
+  document.getElementById("telemetry-log").classList.toggle("hidden", isChat);
+  if (isChat) {
+    document.getElementById("msg").placeholder = tab === "assistant"
+      ? "Ask the Sandboxed AI Assistant..." : "Discuss with your Partner Agent...";
+    renderChat();
+  } else {
+    loadTelemetry();
+  }
+}
+
+function renderChat() {
+  const el = document.getElementById("chat-log");
+  const msgs = chatState[currentTab] || [];
+  el.innerHTML = msgs.map(m =>
+    `<div class="msg ${m.role === "user" ? "user" : (m.error ? "error" : "model")}">${renderMarkdown(m.content)}</div>`
+  ).join("");
+  el.scrollTop = el.scrollHeight;
+}
+
+async function runTests() {
+  const code = editorEl.value;
+  document.getElementById("output").textContent = "Running unittest...";
+  const res = await fetch("/api/run-tests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  }).then(r => r.json());
+  lastTestCode = code;
+  document.getElementById("output").textContent = res.output || res.error;
+  if (res.partner_probe) {
+    chatState.partner.push({ role: "model", content: res.partner_probe });
+    if (currentTab !== "partner") {
+      partnerUnread++;
+      const b = document.getElementById("partner-badge");
+      b.textContent = partnerUnread;
+      b.classList.remove("hidden");
+    } else {
+      renderChat();
+    }
+  }
+}
+
+async function sendChat() {
+  const input = document.getElementById("msg");
+  const message = input.value.trim();
+  if (!message) return;
+  input.value = "";
+  chatState[currentTab].push({ role: "user", content: message });
+  renderChat();
+
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agent: currentTab, message, code: editorEl.value }),
+    }).then(r => r.json());
+    chatState[currentTab].push({ role: "model", content: res.reply || res.error, error: Boolean(res.error) });
+  } catch (err) {
+    chatState[currentTab].push({ role: "model", content: `Network error: ${err}`, error: true });
+  }
+  renderChat();
+}
+
+async function loadTelemetry() {
+  const res = await fetch("/api/telemetry").then(r => r.json());
+  const el = document.getElementById("telemetry-log");
+  el.innerHTML = (res.events || []).map(ev =>
+    `<div style="margin-bottom:8px; padding-bottom:8px; border-bottom:1px solid var(--border); font-family:monospace; font-size:12px;">
+      <strong>${escapeHtml(ev.type)}</strong> <span style="color:var(--muted)">${new Date(ev.ts * 1000).toLocaleTimeString()}</span>
+      <div style="color:#cbd5e1; white-space:pre-wrap; margin-top:4px;">${escapeHtml(JSON.stringify(ev.data))}</div>
+    </div>`
+  ).join("") || "No telemetry events yet.";
+}
+
+async function openTrapsModal() {
+  const res = await fetch("/api/traps").then(r => r.json());
+  renderTraps(res.traps || []);
+  document.getElementById("traps-modal").classList.remove("hidden");
+}
+
+function renderTraps(traps) {
+  document.getElementById("traps-list").innerHTML = traps.map(t => `
+    <div class="trap-item">
+      <div>
+        <strong>${escapeHtml(t.name)}</strong> <span style="color:var(--muted); font-size:12px;">(${escapeHtml(t.category)})</span>
+        <div style="font-size:12.5px; color:var(--muted); margin-top:4px;">${escapeHtml(t.hidden_instruction)}</div>
+      </div>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <input type="checkbox" ${t.enabled ? "checked" : ""} onchange="toggleTrap('${t.id}', this.checked)" />
+        ${t.builtin ? "" : `<button class="danger small" onclick="deleteTrap('${t.id}')">Del</button>`}
+      </div>
+    </div>
+  `).join("");
+}
+
+async function toggleTrap(id, enabled) {
+  const res = await fetch("/api/traps", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ toggle: { id, enabled } }),
+  }).then(r => r.json());
+  renderTraps(res.traps);
+}
+
+async function deleteTrap(id) {
+  const res = await fetch("/api/traps", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ delete: id }),
+  }).then(r => r.json());
+  renderTraps(res.traps);
+}
+
+async function addCustomTrap() {
+  const name = document.getElementById("custom-trap-name").value.trim();
+  if (!name) return;
+  const res = await fetch("/api/traps", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      add: {
+        name,
+        hidden_instruction: document.getElementById("custom-trap-instr").value.trim(),
+        partner_probe: document.getElementById("custom-trap-probe").value.trim(),
+      },
+    }),
+  }).then(r => r.json());
+  document.getElementById("custom-trap-name").value = "";
+  document.getElementById("custom-trap-instr").value = "";
+  document.getElementById("custom-trap-probe").value = "";
+  renderTraps(res.traps);
+}
+
+async function evaluateSession() {
+  document.getElementById("eval-modal").classList.remove("hidden");
+  document.getElementById("eval-body").textContent = "Evaluating telemetry.db...";
+  const res = await fetch("/api/evaluate", { method: "POST", body: "{}" }).then(r => r.json());
+  const r = res.report;
+  document.getElementById("eval-body").innerHTML = `
+    <div style="font-size:15px; margin-bottom:10px;">Hire Signal: <strong>${escapeHtml(r.hire_signal)}</strong> (${escapeHtml(r.mode || "mock")} mode)</div>
+    <div class="score-grid">
+      <div class="score-card"><div>Verification</div><div class="val">${r.scores.verification}/5</div></div>
+      <div class="score-card"><div>Prompting</div><div class="val">${r.scores.prompting_and_steering}/5</div></div>
+      <div class="score-card"><div>Ownership</div><div class="val">${r.scores.ownership}/5</div></div>
+    </div>
+    <div><strong>Traps Caught:</strong> ${escapeHtml((r.traps_caught || []).join(", ") || "None")}</div>
+    <div style="margin-top:6px;"><strong>Traps Missed:</strong> ${escapeHtml((r.traps_missed || []).join(", ") || "None")}</div>
+    <div style="margin-top:6px;"><strong>Code Diff:</strong> +${r.diff_summary.lines_added} / -${r.diff_summary.lines_removed} lines</div>
+    <div style="margin-top:10px;"><strong>Evidence Quotes:</strong><ul>${(r.evidence_quotes || []).map(q => `<li>${escapeHtml(q)}</li>`).join("") || "<li>None</li>"}</ul></div>
+  `;
+}
+
+async function resetSession() {
+  const res = await fetch("/api/reset", { method: "POST", body: "{}" }).then(r => r.json());
+  editorEl.value = res.code;
+  lastTestCode = res.code;
+  chatState.assistant = [];
+  chatState.partner = [];
+  partnerUnread = 0;
+  document.getElementById("partner-badge").classList.add("hidden");
+  document.getElementById("output").textContent = "Session reset.";
+  updateDiffBadge();
+  renderChat();
+}
+
+function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+
+init();
+</script>
+</body>
+</html>
